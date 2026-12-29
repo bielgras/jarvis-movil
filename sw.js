@@ -1,5 +1,5 @@
 // Keeps the app's own files on the phone so it opens instantly. API calls always go to the network.
-const CACHE = "jarvis-v2";
+const CACHE = "jarvis-v3";
 const FILES = ["./", "index.html", "styles.css", "app.js", "anthropic.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });

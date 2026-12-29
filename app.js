@@ -179,7 +179,7 @@ function explain(e) {
   return "Algo falló: " + (e?.message || e);
 }
 
-async function ask(text) {
+async function ask(text, spoken = false) {
   text = text.trim(); if (!text) return;
   hush();
   if (!cfg.anthropic) { openSettings(); add("jv err", "Primero ponga su clave de Claude en Ajustes, señor."); return; }
@@ -216,7 +216,8 @@ async function ask(text) {
     }
     answer = answer || "Hecho, señor.";
     bubble.textContent = answer; log.appendChild(bubble); scroll();
-    busy = false; setMode("idle"); say(answer);
+    busy = false; setMode("idle"); await say(answer);
+    if (spoken && handsFree && mode === "idle") listen(true);
   } catch (e) {
     busy = false; setMode("idle");
     history = history.slice(0, start);   // drop the failed turn whole so the next request is valid
@@ -268,17 +269,19 @@ function hush() { try { playing?.stop(); } catch {} playing = null; try { speech
 const SILENCE_MS = 1000, SPEECH_LEVEL = 0.03, MIN_SPEECH_MS = 300, MAX_TURN_MS = 60000;
 let rec = null, stream = null, meter = null, listening = false;
 
-async function listen() {
-  unlockAudio(); hush();
-  if (listening) return stopRec(true);
+let handsFree = true, srStop = null;
+async function listen(auto = false) {
+  if (!auto) { unlockAudio(); hush(); }
+  if (listening) { handsFree = false; srStop?.(); return stopRec(true); }   // a tap while listening ends the conversation loop
   if (busy) return;
-  if (cfg.eleven && navigator.mediaDevices?.getUserMedia && window.MediaRecorder) return recordScribe();
+  if (!auto) handsFree = true;
+  if (cfg.eleven && navigator.mediaDevices?.getUserMedia && window.MediaRecorder) return recordScribe(auto);
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (SR) return recognize(SR);
-  keyboardMic();
+  if (SR) return recognize(SR, auto);
+  if (!auto) keyboardMic();
 }
 
-async function recordScribe() {
+async function recordScribe(auto = false) {
   try { stream = stream || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch (e) { note(e.name === "NotAllowedError" ? "El micrófono está bloqueado. Actívelo en Ajustes del iPhone → JARVIS o Safari → Micrófono." : "No pude abrir el micrófono."); return keyboardMic(); }
   unlockAudio(); await actx.resume();
@@ -288,39 +291,46 @@ async function recordScribe() {
   const chunks = [];
   rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
-  let heard = 0, loudMs = 0, lastLoud = 0, t0 = performance.now(), send = true;
+  let heard = 0, loudMs = 0, lastLoud = 0, t0 = performance.now(), send = true, floor = 0, calib = 0;
   rec.onstop = async () => {
     clearInterval(meter); src.disconnect(); stream.getTracks().forEach(t => t.stop()); stream = null; listening = false; $("#mic").classList.remove("on"); level = 0;
     if (!send || loudMs < MIN_SPEECH_MS) { setMode("idle"); return; }
     setMode("transcribing");
     try {
-      const fd = new FormData(); fd.append("model_id", "scribe_v1"); fd.append("file", new Blob(chunks, { type: rec.mimeType || type }), "voz." + (/(mp4)/.test(rec.mimeType) ? "m4a" : "webm"));
+      const fd = new FormData(); fd.append("model_id", "scribe_v2"); fd.append("tag_audio_events", "false"); fd.append("file", new Blob(chunks, { type: rec.mimeType || type }), "voz." + (/(mp4)/.test(rec.mimeType) ? "m4a" : "webm"));
       const r = await fetch("https://api.elevenlabs.io/v1/speech-to-text", { method: "POST", headers: { "xi-api-key": cfg.eleven }, body: fd });
       if (!r.ok) throw new Error("ElevenLabs " + r.status);
       const d = await r.json(); setMode("idle");
-      if ((d.text || "").trim()) ask(d.text); else note("No le he entendido, señor.");
+      const said = (d.text || "").replace(/\[[^\]]*\]|\([^)]*\)/g, "").trim();
+      if (said.length > 1) ask(said, true); else note("No le he entendido, señor. Toque el núcleo para repetir.");
     } catch (e) { setMode("idle"); note("No pude transcribir (" + (e.message || e) + "). Use el micrófono del teclado."); keyboardMic(); }
   };
   rec.start(250); listening = true; $("#mic").classList.add("on"); setMode("listening");
   meter = setInterval(() => {
     an.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; const lv = Math.sqrt(sum / buf.length);
     const now = performance.now(); level = Math.min(1, lv * 6);
-    if (lv > SPEECH_LEVEL) { if (!heard) heard = now; loudMs += 50; lastLoud = now; if (mode !== "hearing") setMode("hearing"); }
+    if (now - t0 < 350) { floor = (floor * calib + lv) / ++calib; return; }   // measure the room first
+    if (lv > Math.max(SPEECH_LEVEL, floor * 3)) { if (!heard) heard = now; loudMs += 50; lastLoud = now; if (mode !== "hearing") setMode("hearing"); }
     if ((heard && loudMs >= MIN_SPEECH_MS && now - lastLoud > SILENCE_MS) || now - t0 > MAX_TURN_MS) stopRec(true);
-    if (!heard && now - t0 > 8000) { send = false; stopRec(true); note("No oí nada. Toque el núcleo para volver a intentarlo."); }
+    if (!heard && now - t0 > 8000) { send = false; stopRec(true); if (!auto) note("No oí nada. Toque el núcleo para volver a intentarlo."); }
   }, 50);
 }
 function stopRec() { clearInterval(meter); try { if (rec?.state === "recording") rec.stop(); } catch {} }
 
-function recognize(SR) {
-  const r = new SR(); r.lang = "es-ES"; r.interimResults = true; r.continuous = false;
-  let final = "";
-  r.onresult = ev => { let interim = ""; for (const x of ev.results) { if (x.isFinal) final = x[0].transcript; else interim += x[0].transcript; } q.value = final || interim; };
-  r.onerror = ev => { if (/not-allowed|service-not-allowed|audio-capture/.test(ev.error)) keyboardMic(); };
-  r.onend = () => { listening = false; $("#mic").classList.remove("on"); setMode("idle"); if (q.value.trim()) { const t = q.value; q.value = ""; ask(t); } };
-  try { r.start(); listening = true; $("#mic").classList.add("on"); setMode("listening"); } catch { keyboardMic(); }
+function recognize(SR, auto = false) {
+  const r = new SR(); r.lang = "es-ES"; r.interimResults = true; r.continuous = true;
+  let text = "", timer = null, done = false;
+  const finish = () => { if (done) return; done = true; clearTimeout(timer); try { r.stop(); } catch {} };
+  srStop = () => { text = ""; finish(); };
+  r.onresult = ev => { text = Array.from(ev.results).map(x => x[0].transcript).join(" ").trim();
+    stateEl.textContent = "«" + (text.length > 60 ? "…" + text.slice(-60) : text) + "»"; mode = "hearing";
+    clearTimeout(timer); timer = setTimeout(finish, SILENCE_MS + 300); };
+  r.onerror = ev => { if (/not-allowed|service-not-allowed|audio-capture/.test(ev.error)) { handsFree = false; if (!auto) keyboardMic(); } };
+  r.onend = () => { listening = false; srStop = null; $("#mic").classList.remove("on"); setMode("idle"); if (text) ask(text, true); };
+  setTimeout(() => { if (!text) finish(); }, 8000);
+  try { r.start(); listening = true; $("#mic").classList.add("on"); setMode("listening"); } catch { if (!auto) keyboardMic(); }
 }
-function keyboardMic() { q.focus(); $("#hint").textContent = "Dicte con el micrófono del teclado y pulse enviar"; }
+function keyboardMic() { q.focus(); $("#hint").textContent = "Dicte con el micrófono del teclado y pulse enviar"; note("Para hablarle sin escribir nada, añada su clave de ElevenLabs en Ajustes."); }
 
 // ── settings ──────────────────────────
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
@@ -346,8 +356,8 @@ $("#voice").textContent = speakOn ? "VOZ: SÍ" : "VOZ: NO";
 $("#ask").addEventListener("submit", e => { e.preventDefault(); unlockAudio(); const t = q.value; q.value = ""; q.style.height = ""; ask(t); });
 q.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask").requestSubmit(); } });
 q.addEventListener("input", () => { q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 120) + "px"; });
-$("#mic").addEventListener("click", listen);
-$("#core").addEventListener("click", () => { if (mode === "speaking") { hush(); return; } listen(); });
+$("#mic").addEventListener("click", () => listen());
+$("#core").addEventListener("click", () => { if (mode === "speaking") { handsFree = false; hush(); return; } listen(); });
 document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => { unlockAudio(); ask(b.dataset.q); }));
 $("#voice").addEventListener("click", () => { speakOn = !speakOn; if (!speakOn) hush(); $("#voice").textContent = speakOn ? "VOZ: SÍ" : "VOZ: NO"; store.set("speak", speakOn ? "1" : "0"); });
 $("#reset").addEventListener("click", () => { hush(); ctrl?.abort(); history = []; log.innerHTML = ""; note("Conversación nueva. La memoria sigue intacta."); });
