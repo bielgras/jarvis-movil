@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#02060d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="JARVIS">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<title>JARVIS</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div><div class="logo">JARVIS</div><div class="sub">móvil</div></div>
+  <div class="clock" id="clock">--:--<small id="date">—</small></div>
+  <button id="gear" aria-label="Ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+
+<div id="stage">
+  <button id="core" aria-label="Toca para hablar con JARVIS"><canvas id="cv"></canvas></button>
+  <div id="state">EN ESPERA</div>
+</div>
+<div id="chips">
+  <button class="chip" data-q="Dame el resumen del día: qué recuerdas que tengo pendiente y qué día es hoy.">Resumen</button>
+  <button class="chip" data-q="Planifícame el día de hoy con lo que sabes de mí.">Plan del día</button>
+  <button class="chip" data-q="¿Qué recuerdas de mí?">Memoria</button>
+  <button class="chip" data-q="¿Cuáles son las noticias más importantes de hoy?">Noticias</button>
+</div>
+
+<main id="log" aria-live="polite">
+  <div class="note">Buenas, señor. Toque el núcleo para hablar o escriba abajo.</div>
+</main>
+
+<footer>
+  <form id="ask" autocomplete="off">
+    <button type="button" class="ico" id="mic" aria-label="Hablar"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <textarea id="q" rows="1" placeholder="Pregúntale a JARVIS…" enterkeyhint="send"></textarea>
+    <button type="submit" class="ico" id="send" aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+  </form>
+  <div id="bar2"><span id="hint">Voz: lista</span><span><button type="button" id="voice">VOZ: SÍ</button> <button type="button" id="reset">NUEVA CONVERSACIÓN</button></span></div>
+</footer>
+
+<div id="sheet" hidden>
+  <form id="settings">
+    <h2>AJUSTES</h2>
+    <div class="install" id="install">Para tenerlo como app: en Safari toque Compartir y luego «Añadir a pantalla de inicio».</div>
+    <label>Clave de Claude (Anthropic)
+      <input id="k-anthropic" type="password" autocomplete="off" placeholder="sk-ant-…">
+      <small>console.anthropic.com → API keys. Se guarda solo en este iPhone y solo se envía a Anthropic.</small></label>
+    <label>Clave de ElevenLabs (opcional)
+      <input id="k-eleven" type="password" autocomplete="off" placeholder="Para la voz de JARVIS y entender lo que dice">
+      <small>elevenlabs.io → Profile → API keys. Sin ella, usa la voz del iPhone y el micrófono del teclado.</small></label>
+    <label>Voz de ElevenLabs (ID)
+      <input id="s-voice" autocomplete="off" placeholder="JBFqnCBsd6RMkjVDRZzb"></label>
+    <label>Modelo
+      <select id="s-model">
+        <option value="claude-opus-5-6">Claude Opus 5.6 (el mejor, unos 2 a 6 céntimos por pregunta)</option>
+        <option value="claude-sonnet-5-6">Claude Sonnet 5.6 (más barato)</option>
+        <option value="claude-haiku-5-5">Claude Haiku 5.5 (el más barato y rápido)</option>
+      </select></label>
+    <label>Sobre mí
+      <textarea id="s-about" placeholder="A qué se dedica, sus clientes, sus precios, cómo quiere que le hable…"></textarea>
+      <small>JARVIS lo lee antes de cada conversación. Se guarda solo en este iPhone. Añada aquí a qué se dedica, sus clientes y sus precios.</small></label>
+    <div class="row"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="close">Cerrar</button></div>
+    <div class="row"><button class="btn" type="button" id="wipe">Borrar la memoria de JARVIS</button></div>
+  </form>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
