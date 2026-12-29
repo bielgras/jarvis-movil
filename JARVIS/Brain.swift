@@ -76,7 +76,7 @@ final class Brain: ObservableObject {
             case .deviceNotEligible: why = "Este iPhone no tiene Apple Intelligence."
             @unknown default: why = "Apple Intelligence no está disponible ahora."
             }
-            note(why)
+            if !Gemini.configured { note(why) } else if mode == .offline { mode = .idle }
             return false
         }
     }
@@ -94,7 +94,8 @@ final class Brain: ObservableObject {
         Usa una herramienta solo si hace falta; las herramientas muestran tarjetas en pantalla, tú di el titular.
         Calcula fechas desde la fecha que va al inicio de cada mensaje.
         Nunca envías mensajes: los dejas preparados y él los envía. Nunca inventes datos, eventos ni contactos.
-        No puedes leer su correo, WhatsApp ni internet; si te lo pide, dilo y ofrece abrir la app o buscar en Google.
+        Para internet, noticias, tiempo, precios o preguntas difíciles usa preguntar_a_gemini y resume su respuesta.
+        No puedes leer su correo ni su WhatsApp; si te lo pide, dilo y ofrece abrir la app.
         """
     }
 
@@ -119,7 +120,8 @@ final class Brain: ObservableObject {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, mode != .thinking else { return }
         voice.stopSpeaking()
-        guard checkModel() else { return }
+        let onDevice = checkModel()
+        guard onDevice || Gemini.configured else { return }
         items.append(.user(UUID(), text))
         mode = .thinking
         heard = ""
@@ -132,7 +134,7 @@ final class Brain: ObservableObject {
         task = Task {
             var answer = ""
             do {
-                answer = try await respond(prompt)
+                answer = onDevice ? try await respond(prompt) : try await cloud(prompt)
             } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
                 // the on-device model has a small memory for one conversation: start a fresh one and try again
                 session = nil
@@ -144,7 +146,8 @@ final class Brain: ObservableObject {
                 mode = .idle
                 return
             } catch {
-                answer = "Algo falló: \(error.localizedDescription)"
+                // Apple Intelligence failed: let Gemini answer instead, if there is a key
+                answer = (try? await cloud(prompt)) ?? "Algo falló: \(error.localizedDescription)"
             }
             if answer.isEmpty { answer = "Hecho, señor." }
             items.append(.jarvis(UUID(), answer))
@@ -160,6 +163,14 @@ final class Brain: ObservableObject {
         let s = session ?? freshSession()
         let r = try await s.respond(to: prompt)
         return r.content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The whole question answered by Gemini, used when Apple Intelligence is unavailable or fails.
+    private func cloud(_ prompt: String) async throws -> String {
+        guard Gemini.configured else { throw Gemini.Failure.noKey }
+        let a = try await Gemini.ask(prompt, system: instructions())
+        if !a.sources.isEmpty { post(Card(title: "FUENTES", lines: a.sources.map(\.title), buttons: a.sources.prefix(2).map { CardButton(label: String($0.title.prefix(18)), url: $0.url) })) }
+        return a.text
     }
 
     func memoryChanged() { session = nil }   // next turn reads the new memory

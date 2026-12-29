@@ -195,6 +195,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var about = AboutStore.text
     @State private var memories = MemoryStore.all()
+    @State private var geminiKey = Gemini.key
 
     var body: some View {
         NavigationStack {
@@ -203,6 +204,11 @@ struct SettingsView: View {
                     TextEditor(text: $about).frame(minHeight: 140)
                 } header: { Text("Sobre mí") } footer: {
                     Text("JARVIS lo lee en cada conversación: a qué se dedica, sus clientes, cómo quiere que le hable. Se guarda solo en este iPhone.")
+                }
+                Section {
+                    SecureField("Clave de Gemini (AIza…)", text: $geminiKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                } header: { Text("Internet y preguntas difíciles") } footer: {
+                    Text("Apple Intelligence responde dentro del iPhone. Para internet, noticias o preguntas difíciles, JARVIS pregunta a Gemini de Google. La clave es gratis y sin tarjeta: aistudio.google.com/apikey → Create API key. En el plan gratuito, Google puede usar esas preguntas para mejorar sus productos.")
                 }
                 Section("Voz") {
                     Toggle("Responder en voz alta", isOn: $brain.speakReplies)
@@ -221,7 +227,7 @@ struct SettingsView: View {
             .navigationTitle("Ajustes")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Guardar") { AboutStore.text = about; brain.memoryChanged(); dismiss() }
+                    Button("Guardar") { AboutStore.text = about; Gemini.key = geminiKey; brain.memoryChanged(); dismiss() }
                 }
             }
         }

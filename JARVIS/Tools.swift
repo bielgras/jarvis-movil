@@ -280,21 +280,6 @@ struct OpenAppTool: Tool {
     }
 }
 
-struct SearchWebTool: Tool {
-    let name = "buscar_en_google"
-    let description = "Abre una búsqueda de Google en Safari. Úsalo para noticias, precios o cualquier dato de internet."
-
-    @Generable
-    struct Arguments { var consulta: String }
-
-    func call(arguments: Arguments) async throws -> String {
-        let q = arguments.consulta.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        guard let url = URL(string: "https://www.google.com/search?q=\(q)") else { return "Consulta no válida." }
-        await Brain.shared.post(Card(title: "BUSCAR EN GOOGLE", lines: [arguments.consulta], buttons: [CardButton(label: "Abrir en Safari", url: url)]))
-        return "Búsqueda lista en pantalla. Dile que no puedes leer internet tú mismo, solo abrir la búsqueda."
-    }
-}
-
 struct MusicTool: Tool {
     let name = "musica"
     let description = "Controla la música: reproducir, pausa, siguiente, anterior, o poner una canción o artista de su biblioteca."
@@ -348,5 +333,5 @@ struct RememberTool: Tool {
 @MainActor
 func jarvisTools() -> [any Tool] {
     [ReadCalendarTool(), AddEventTool(), AddReminderTool(), ReadRemindersTool(), AlarmTool(),
-     CallTool(), MessageTool(), OpenAppTool(), SearchWebTool(), MusicTool(), RememberTool()]
+     CallTool(), MessageTool(), OpenAppTool(), AskGeminiTool(), MusicTool(), RememberTool()]
 }
