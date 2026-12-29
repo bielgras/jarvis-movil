@@ -49,20 +49,31 @@
   <form id="settings">
     <h2>AJUSTES</h2>
     <div class="install" id="install">Para tenerlo como app: en Safari toque Compartir y luego «Añadir a pantalla de inicio».</div>
+    <label>Cerebro
+      <select id="s-provider"><option value="gemini">Gemini de Google (gratis)</option><option value="claude">Claude de Anthropic (de pago)</option></select></label>
+    <div id="p-gemini" style="display:grid;gap:14px">
+      <label>Clave de Gemini
+        <input id="k-gemini" type="password" autocomplete="off" placeholder="AIza…">
+        <small>Gratis y sin tarjeta: entre en aistudio.google.com/apikey con su cuenta de Google y pulse «Create API key». Se guarda solo en este iPhone. En el plan gratuito Google puede usar las conversaciones para mejorar sus productos.</small></label>
+      <label>Modelo
+        <select id="s-gmodel"><option value="gemini-2.5-flash">Gemini 2.5 Flash (unas 250 preguntas al día)</option><option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (unas 1.000 al día, menos listo)</option><option value="gemini-2.5-pro">Gemini 2.5 Pro (el más listo, unas 100 al día)</option></select></label>
+    </div>
+    <div id="p-claude" style="display:grid;gap:14px">
     <label>Clave de Claude (Anthropic)
       <input id="k-anthropic" type="password" autocomplete="off" placeholder="sk-ant-…">
       <small>console.anthropic.com → API keys. Se guarda solo en este iPhone y solo se envía a Anthropic.</small></label>
-    <label>Clave de ElevenLabs (opcional)
-      <input id="k-eleven" type="password" autocomplete="off" placeholder="Para la voz de JARVIS y entender lo que dice">
-      <small>elevenlabs.io → Profile → API keys. Sin ella, usa la voz del iPhone y el micrófono del teclado.</small></label>
-    <label>Voz de ElevenLabs (ID)
-      <input id="s-voice" autocomplete="off" placeholder="JBFqnCBsd6RMkjVDRZzb"></label>
-    <label>Modelo
+    <label>Modelo de Claude
       <select id="s-model">
         <option value="claude-opus-5-6">Claude Opus 5.6 (el mejor, unos 2 a 6 céntimos por pregunta)</option>
         <option value="claude-sonnet-5-6">Claude Sonnet 5.6 (más barato)</option>
         <option value="claude-haiku-5-5">Claude Haiku 5.5 (el más barato y rápido)</option>
       </select></label>
+    </div>
+    <label>Clave de ElevenLabs (opcional)
+      <input id="k-eleven" type="password" autocomplete="off" placeholder="Para la voz de JARVIS y entender lo que dice">
+      <small>elevenlabs.io → Profile → API keys. Sin ella, usa la voz del iPhone y el micrófono del teclado.</small></label>
+    <label>Voz de ElevenLabs (ID)
+      <input id="s-voice" autocomplete="off" placeholder="JBFqnCBsd6RMkjVDRZzb"></label>
     <label>Sobre mí
       <textarea id="s-about" placeholder="A qué se dedica, sus clientes, sus precios, cómo quiere que le hable…"></textarea>
       <small>JARVIS lo lee antes de cada conversación. Se guarda solo en este iPhone. Añada aquí a qué se dedica, sus clientes y sus precios.</small></label>

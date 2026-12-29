@@ -73,3 +73,4 @@ footer{flex:none;padding:8px 12px calc(10px + env(safe-area-inset-bottom,0));bor
 .install{border:1px solid var(--line2);border-radius:12px;padding:12px;font-size:15px}
 
 .sub,.logo{white-space:nowrap}@media(max-width:420px){.clock small{display:none}#stage{height:30vh}}
+[hidden]{display:none!important}

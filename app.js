@@ -1,4 +1,4 @@
-// JARVIS for the iPhone: a standalone web app. Claude is the brain (called straight from the phone with your own key),
+// JARVIS for the iPhone: a standalone web app. The brain is Gemini (Google's free tier) or Claude, called straight from the phone with your own key;
 // ElevenLabs the voice. Keys, memory and settings live only in this phone's storage.
 import { Anthropic } from "./anthropic.js";
 
@@ -18,6 +18,9 @@ const DEFAULT_ABOUT = `- Cómo dirigirte a mí: "señor" (en inglés, "sir").
 - Cómo hablarme: formal, sereno y preciso. Primero la respuesta. Breve.
 - Idiomas: español e inglés. Responde en el idioma en que te hablé.`;
 const cfg = {
+  get provider() { return store.get("provider") || "gemini"; },
+  get gemini() { return store.get("k-gemini"); },
+  get gmodel() { return store.get("gmodel") || "gemini-2.5-flash"; },
   get anthropic() { return store.get("k-anthropic"); },
   get eleven() { return store.get("k-eleven"); },
   get voice() { return store.get("voice") || "JBFqnCBsd6RMkjVDRZzb"; },
@@ -179,21 +182,44 @@ function explain(e) {
   return "Algo falló: " + (e?.message || e);
 }
 
+const isGemini = () => cfg.provider === "gemini";
+const stamp = () => `[${new Date().toLocaleString("es-ES", { dateStyle: "full", timeStyle: "short" })} · ISO ${localISO(new Date())}]`;
+
+async function runTool(name, input) {
+  const t = TOOLS[name];
+  if (!t) return { ok: false, out: "Herramienta desconocida." };
+  try { return { ok: true, out: String(await t.run(input || {})) }; } catch (err) { return { ok: false, out: "Error: " + (err.message || err) }; }
+}
+
 async function ask(text, spoken = false) {
   text = text.trim(); if (!text) return;
   hush();
-  if (!cfg.anthropic) { openSettings(); add("jv err", "Primero ponga su clave de Claude en Ajustes, señor."); return; }
+  if (isGemini() ? !cfg.gemini : !cfg.anthropic) { openSettings(); add("jv err", "Primero ponga su clave en Ajustes, señor."); return; }
   if (busy) return;
   busy = true; setMode("thinking");
   add("me", text);
-  if (history.length > 80) { history = []; note("Conversación larga: empiezo una nueva. La memoria sigue intacta."); }
-  const start = history.length;
-  history.push({ role: "user", content: `[${new Date().toLocaleString("es-ES", { dateStyle: "full", timeStyle: "short" })} · ISO ${localISO(new Date())}]\n${text}` });
   const bubble = add("jv", "…");
   ctrl = new AbortController();
-  const api = client(), model = cfg.model;
   try {
-    let answer = "";
+    const answer = (isGemini() ? await geminiTurn(text, bubble) : await claudeTurn(text, bubble)) || "Hecho, señor.";
+    bubble.textContent = answer; log.appendChild(bubble); scroll();
+    busy = false; setMode("idle"); await say(answer);
+    if (spoken && handsFree && mode === "idle") listen(true);
+  } catch (e) {
+    busy = false; setMode("idle");
+    if (e?.name === "AbortError" || e?.name === "APIUserAbortError") { bubble.remove(); return; }
+    bubble.classList.add("err"); bubble.textContent = isGemini() ? explainGemini(e) : explain(e);
+  }
+}
+
+// Claude (Anthropic API, your own key)
+async function claudeTurn(text, bubble) {
+  if (history.length > 80) { history = []; note("Conversación larga: empiezo una nueva. La memoria sigue intacta."); }
+  const start = history.length;
+  history.push({ role: "user", content: `${stamp()}\n${text}` });
+  const api = client(), model = cfg.model;
+  let answer = "";
+  try {
     for (let step = 0; step < 8; step++) {
       const body = { model, max_tokens: 16000, system: systemPrompt(), messages: history, tools: toolDefs,
         output_config: { effort: "low" }, cache_control: { type: "ephemeral" } };
@@ -203,27 +229,79 @@ async function ask(text, spoken = false) {
       const said = res.content.filter(b => b.type === "text").map(b => b.text).join("").trim();
       if (said) { answer = said; bubble.textContent = said; scroll(); }
       showSources(res.content);
-      if (res.stop_reason === "refusal") { answer = answer || "Prefiero no responder a eso, señor."; bubble.textContent = answer; break; }
+      if (res.stop_reason === "refusal") return answer || "Prefiero no responder a eso, señor.";
       if (res.stop_reason === "pause_turn") continue;
       if (res.stop_reason !== "tool_use") break;
       const results = [];
       for (const b of res.content.filter(b => b.type === "tool_use")) {
-        const t = TOOLS[b.name];
-        try { results.push({ type: "tool_result", tool_use_id: b.id, content: t ? String(await t.run(b.input || {})) : "Herramienta desconocida.", ...(t ? {} : { is_error: true }) }); }
-        catch (err) { results.push({ type: "tool_result", tool_use_id: b.id, content: "Error: " + (err.message || err), is_error: true }); }
+        const r = await runTool(b.name, b.input);
+        results.push({ type: "tool_result", tool_use_id: b.id, content: r.out, ...(r.ok ? {} : { is_error: true }) });
       }
       history.push({ role: "user", content: results });
     }
-    answer = answer || "Hecho, señor.";
-    bubble.textContent = answer; log.appendChild(bubble); scroll();
-    busy = false; setMode("idle"); await say(answer);
-    if (spoken && handsFree && mode === "idle") listen(true);
-  } catch (e) {
-    busy = false; setMode("idle");
-    history = history.slice(0, start);   // drop the failed turn whole so the next request is valid
-    if (e?.name === "AbortError" || e?.name === "APIUserAbortError") { bubble.remove(); return; }
-    bubble.classList.add("err"); bubble.textContent = explain(e);
-  }
+  } catch (e) { history = history.slice(0, start); throw e; }   // drop the failed turn whole so the next request is valid
+  return answer;
+}
+
+// Gemini (Google AI Studio, free tier)
+let ghistory = [];
+const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models/";
+async function gemini(model, body) {
+  const r = await fetch(GEMINI + encodeURIComponent(model) + ":generateContent", { method: "POST", signal: ctrl.signal,
+    headers: { "x-goog-api-key": cfg.gemini, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(d?.error?.message || ("HTTP " + r.status)); e.status = r.status; e.gstatus = d?.error?.status; throw e; }
+  return d;
+}
+function explainGemini(e) {
+  const s = e?.status;
+  if (s === 400 && /API key/i.test(e.message)) return "Google rechazó la clave. Revísela en Ajustes.";
+  if (s === 403) return "Google no deja usar esa clave aquí: " + e.message;
+  if (s === 429) return "Ha llegado al límite gratuito de Google por ahora. Espere un minuto (o hasta mañana si es el límite diario), señor.";
+  if (s >= 500) return "Google no responde ahora mismo. Inténtelo en un minuto.";
+  if (/fetch|network|Load failed/i.test(e?.message || "")) return "Sin conexión con Google. Revise internet.";
+  return "Algo falló: " + (e?.message || e);
+}
+const geminiTools = () => [{ functionDeclarations: [
+  { name: "buscar_web", description: "Busca información actual en Google (precios, noticias, datos externos). No le pases datos privados suyos.",
+    parameters: { type: "object", properties: { pregunta: { type: "string" } }, required: ["pregunta"] } },
+  ...Object.entries(TOOLS).map(([name, t]) => ({ name, description: t.description, parameters: t.input_schema })),
+] }];
+async function googleSearch(pregunta) {
+  const d = await gemini(cfg.gmodel, { contents: [{ role: "user", parts: [{ text: "Responde en 4 frases como máximo, con datos concretos y fechas: " + pregunta }] }], tools: [{ google_search: {} }] });
+  const c = d.candidates?.[0];
+  const src = (c?.groundingMetadata?.groundingChunks || []).map(g => g.web).filter(w => w?.uri?.startsWith("https://")).slice(0, 4);
+  if (src.length) card(`<h4>FUENTES</h4><div class="src">${src.map(s => `<a href="${esc(s.uri)}" target="_blank" rel="noopener">${esc(s.title || "fuente")}</a>`).join("")}</div>`);
+  return (c?.content?.parts || []).map(p => p.text || "").join("").trim() || "Sin resultados.";
+}
+async function geminiTurn(text, bubble) {
+  if (ghistory.length > 60) { ghistory = []; note("Conversación larga: empiezo una nueva. La memoria sigue intacta."); }
+  const start = ghistory.length;
+  ghistory.push({ role: "user", parts: [{ text: `${stamp()}\n${text}` }] });
+  let answer = "";
+  try {
+    for (let step = 0; step < 8; step++) {
+      const d = await gemini(cfg.gmodel, { systemInstruction: { parts: [{ text: systemPrompt().replace("- web_search:", "- buscar_web:") }] }, contents: ghistory, tools: geminiTools(),
+        generationConfig: { maxOutputTokens: 2048 } });
+      const c = d.candidates?.[0];
+      if (!c?.content) { if (d.promptFeedback?.blockReason || c?.finishReason === "SAFETY") return "Prefiero no responder a eso, señor."; break; }
+      ghistory.push(c.content);   // kept whole: Gemini needs its own parts (and thought signatures) back
+      const parts = c.content.parts || [];
+      const said = parts.filter(p => p.text && !p.thought).map(p => p.text).join("").trim();
+      if (said) { answer = said; bubble.textContent = said; scroll(); }
+      const calls = parts.filter(p => p.functionCall);
+      if (!calls.length) break;
+      const replies = [];
+      for (const { functionCall: f } of calls) {
+        let out;
+        if (f.name === "buscar_web") { try { out = await googleSearch(f.args?.pregunta || ""); } catch (e) { out = "Error: " + e.message; } }
+        else out = (await runTool(f.name, f.args)).out;
+        replies.push({ functionResponse: { name: f.name, response: { resultado: out } } });
+      }
+      ghistory.push({ role: "user", parts: replies });
+    }
+  } catch (e) { ghistory = ghistory.slice(0, start); throw e; }
+  return answer;
 }
 
 function showSources(content) {
@@ -335,15 +413,19 @@ function keyboardMic() { q.focus(); $("#hint").textContent = "Dicte con el micr�
 // ── settings ──────────────────────────
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 function openSettings() {
+  $("#s-provider").value = cfg.provider; $("#k-gemini").value = cfg.gemini; $("#s-gmodel").value = cfg.gmodel; showProvider();
   $("#k-anthropic").value = cfg.anthropic; $("#k-eleven").value = cfg.eleven; $("#s-voice").value = store.get("voice"); $("#s-model").value = cfg.model; $("#s-about").value = cfg.about;
   $("#install").hidden = !!standalone; $("#sheet").hidden = false;
 }
+function showProvider() { const g = $("#s-provider").value === "gemini"; $("#p-gemini").hidden = !g; $("#p-claude").hidden = g; }
+$("#s-provider").addEventListener("change", showProvider);
 $("#gear").addEventListener("click", openSettings);
 $("#close").addEventListener("click", () => { $("#sheet").hidden = true; });
 $("#settings").addEventListener("submit", e => { e.preventDefault();
+  store.set("provider", $("#s-provider").value); store.set("k-gemini", $("#k-gemini").value.trim()); store.set("gmodel", $("#s-gmodel").value);
   store.set("k-anthropic", $("#k-anthropic").value.trim()); store.set("k-eleven", $("#k-eleven").value.trim()); store.set("voice", $("#s-voice").value.trim());
   store.set("model", $("#s-model").value); store.set("about", $("#s-about").value.trim() || DEFAULT_ABOUT);
-  $("#sheet").hidden = true; history = []; updateHint(); note("Ajustes guardados.");
+  $("#sheet").hidden = true; history = []; ghistory = []; updateHint(); note("Ajustes guardados.");
 });
 $("#wipe").addEventListener("click", e => {
   if (e.target.dataset.sure !== "1") { e.target.dataset.sure = "1"; e.target.textContent = "Toque otra vez para borrar " + memories.length + " recuerdos"; return; }
@@ -360,8 +442,8 @@ $("#mic").addEventListener("click", () => listen());
 $("#core").addEventListener("click", () => { if (mode === "speaking") { handsFree = false; hush(); return; } listen(); });
 document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => { unlockAudio(); ask(b.dataset.q); }));
 $("#voice").addEventListener("click", () => { speakOn = !speakOn; if (!speakOn) hush(); $("#voice").textContent = speakOn ? "VOZ: SÍ" : "VOZ: NO"; store.set("speak", speakOn ? "1" : "0"); });
-$("#reset").addEventListener("click", () => { hush(); ctrl?.abort(); history = []; log.innerHTML = ""; note("Conversación nueva. La memoria sigue intacta."); });
+$("#reset").addEventListener("click", () => { hush(); ctrl?.abort(); history = []; ghistory = []; log.innerHTML = ""; note("Conversación nueva. La memoria sigue intacta."); });
 
 updateHint();
-if (!cfg.anthropic) { openSettings(); }
+if (isGemini() ? !cfg.gemini : !cfg.anthropic) { openSettings(); }
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
